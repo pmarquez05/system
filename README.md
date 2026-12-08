@@ -6,7 +6,7 @@ Room, schedule, user, and maintenance records are stored in SQLite.
 
 ## Campus plan
 
-Keep `campus plan.jpeg` beside `app.py`. The interactive campus map uses the
+Keep `campus plan.jpeg` and `specialized.jpg` beside `app.py`. The interactive campus map uses the
 provided plan as its background and places selectable room markers over the
 buildings. Building outlines, colors, room counts, and marker positions follow
 the plan. The catalog includes six Forestry rooms across both green buildings;
@@ -19,7 +19,7 @@ the app starts, while existing schedules and maintenance history are retained.
 ## Requirements and setup
 
 - Python 3.10 or newer
-- The files in this repository, including `campus plan.jpeg`
+- The image files in this repository, including `campus plan.jpeg` and `specialized.jpg`
 
 From the project directory:
 
@@ -39,12 +39,17 @@ restarts.
 
 | Role | Username | Password |
 | --- | --- | --- |
-| Administrator | `Admin` | `12345` |
-| Faculty | `faculty` | `Faculty123!` |
+| Admin/Registrar | `Admin` | `12345` |
+| Instructor | `faculty` | `Faculty123!` |
 | Maintenance Personnel | `maintenance` | `Maintenance123!` |
 
 Passwords are stored as salted PBKDF2 hashes. Change demo passwords before
 using the application with real campus data.
+
+Users can create a Student/Guest account from the sign-in screen. New accounts
+require a full name, a unique username, and a password of at least 8 characters.
+Only Admin/Registrar and Maintenance Personnel accounts can change user roles;
+new accounts always start as Student/Guest.
 
 ## Features
 
@@ -53,11 +58,17 @@ using the application with real campus data.
 - **Campus map:** select a classroom marker to view availability, its current
   or next class, instructor, and open maintenance reports. Green indicates
   available, red occupied, yellow reserved, and gray under maintenance.
-- **Scheduling:** administrators can create and remove schedules. Overlapping
+- **Scheduling:** instructors, Admin/Registrar users, and Maintenance Personnel
+  can create schedules; Admin/Registrar users can remove them. Overlapping
   bookings are rejected for both rooms and instructors. A schedule is specific
   to its selected date.
-- **Maintenance:** faculty can submit a room problem; maintenance personnel
-  can assign and update repair progress. Administrators can do both.
+- **Fast Mode:** instructors, Admin/Registrar users, and Maintenance Personnel
+  can click a room and reserve it for 30 minutes, 1, 2, or 3 hours,
+  or a custom duration in minutes. Fast Mode can overlap an existing room
+  schedule, but rooms under maintenance and instructor conflicts remain blocked.
+  Sessions must end before midnight.
+- **Maintenance:** instructors can submit a room problem; maintenance personnel
+  can assign and update repair progress. Admin/Registrar users can do both.
 - **Analytics:** room-status, scheduled-hours, and maintenance charts.
 - **Room administration:** administrators can add rooms to campus buildings
   and remove rooms that have no schedule or maintenance history.

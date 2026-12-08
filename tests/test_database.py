@@ -6,16 +6,23 @@ from pathlib import Path
 
 from auth import authenticate
 from database import (
+    ADMIN_ROLE,
+    INSTRUCTOR_ROLE,
+    MAINTENANCE_ROLE,
+    STUDENT_ROLE,
     add_room,
     add_schedule,
+    create_user,
     delete_room,
     fetch_rooms,
     fetch_schedules,
     fetch_maintenance_requests,
+    get_user,
     get_room_statuses,
     initialize_db,
     report_maintenance,
     update_maintenance_request,
+    update_user_role,
 )
 
 
@@ -43,7 +50,119 @@ class DatabaseWorkflowTests(unittest.TestCase):
     def test_requested_admin_account_is_seeded_and_added_to_existing_databases(self):
         user = authenticate("Admin", "12345", self.db_path)
         self.assertIsNotNone(user)
-        self.assertEqual(user["role"], "Administrator")
+        self.assertEqual(user["role"], ADMIN_ROLE)
+
+    def test_create_user_registers_student_with_a_hashed_password(self):
+        user = create_user(
+            "  newstudent  ", "  New Student  ", "SecurePass123", self.db_path
+        )
+
+        self.assertEqual(user, {
+            "username": "newstudent",
+            "full_name": "New Student",
+            "role": STUDENT_ROLE,
+        })
+        self.assertEqual(
+            authenticate("newstudent", "SecurePass123", self.db_path), user
+        )
+        self.assertIsNone(authenticate("newstudent", "SecurePass124", self.db_path))
+
+    def test_create_user_rejects_duplicate_username_and_invalid_fields(self):
+        with self.assertRaisesRegex(ValueError, "already taken"):
+            create_user("faculty", "Another Faculty", "SecurePass123", self.db_path)
+        with self.assertRaisesRegex(ValueError, "required"):
+            create_user("newstudent", " ", "SecurePass123", self.db_path)
+        with self.assertRaisesRegex(ValueError, "at least 8"):
+            create_user("newstudent", "New Student", "short", self.db_path)
+
+    def test_only_admin_and_maintenance_can_change_roles(self):
+        create_user("student", "New Student", "SecurePass123", self.db_path)
+
+        with self.assertRaisesRegex(PermissionError, "Only administrators"):
+            update_user_role("student", INSTRUCTOR_ROLE, "student", self.db_path)
+        self.assertEqual(get_user("student", self.db_path)["role"], STUDENT_ROLE)
+
+        update_user_role("student", INSTRUCTOR_ROLE, "Admin", self.db_path)
+        self.assertEqual(get_user("student", self.db_path)["role"], INSTRUCTOR_ROLE)
+
+        update_user_role("student", ADMIN_ROLE, "maintenance", self.db_path)
+        self.assertEqual(get_user("student", self.db_path)["role"], ADMIN_ROLE)
+
+    def test_role_update_rejects_unknown_role_and_user(self):
+        with self.assertRaisesRegex(ValueError, "valid role"):
+            update_user_role("faculty", "Owner", "Admin", self.db_path)
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            update_user_role("missing", INSTRUCTOR_ROLE, "Admin", self.db_path)
+
+    def test_initialization_migrates_existing_roles(self):
+        legacy_path = str(Path(self.temp_dir.name) / "legacy.sqlite")
+        with sqlite3.connect(legacy_path) as connection:
+            connection.execute(
+                """
+                CREATE TABLE users (
+                    username TEXT PRIMARY KEY,
+                    full_name TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK (role IN (
+                        'Administrator', 'Faculty', 'Maintenance Personnel'
+                    )),
+                    password_hash TEXT NOT NULL
+                )
+                """
+            )
+            connection.executemany(
+                "INSERT INTO users VALUES (?, ?, ?, ?)",
+                [
+                    ("legacy_admin", "Legacy Admin", "Administrator", "hash-a"),
+                    ("legacy_faculty", "Legacy Instructor", "Faculty", "hash-f"),
+                    ("legacy_maintenance", "Legacy Maintenance",
+                     "Maintenance Personnel", "hash-m"),
+                ],
+            )
+            connection.execute(
+                """
+                CREATE TABLE schedules (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    room_code TEXT NOT NULL,
+                    course TEXT NOT NULL,
+                    instructor TEXT NOT NULL,
+                    schedule_date TEXT NOT NULL,
+                    start_time TEXT NOT NULL,
+                    end_time TEXT NOT NULL,
+                    created_by TEXT NOT NULL REFERENCES users(username),
+                    CHECK (start_time < end_time)
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO schedules
+                    (room_code, course, instructor, schedule_date, start_time,
+                     end_time, created_by)
+                VALUES ('FA-101', 'COMP101', 'Legacy Instructor', '2026-01-01',
+                        '09:00', '10:00', 'legacy_faculty')
+                """
+            )
+
+        initialize_db(legacy_path)
+
+        self.assertEqual(get_user("legacy_admin", legacy_path)["role"], ADMIN_ROLE)
+        self.assertEqual(
+            get_user("legacy_faculty", legacy_path)["role"], INSTRUCTOR_ROLE
+        )
+        self.assertEqual(
+            get_user("legacy_maintenance", legacy_path)["role"], MAINTENANCE_ROLE
+        )
+        self.assertEqual(
+            get_user("legacy_admin", legacy_path)["password_hash"], "hash-a"
+        )
+        with sqlite3.connect(legacy_path) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT created_by FROM schedules WHERE id = 1"
+                ).fetchone()[0],
+                "legacy_faculty",
+            )
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_campus_catalog_has_all_requested_room_groups(self):
         rooms = fetch_rooms(self.db_path)
@@ -92,7 +211,7 @@ class DatabaseWorkflowTests(unittest.TestCase):
 
         user = authenticate("Admin", "12345", self.db_path)
         self.assertIsNotNone(user)
-        self.assertEqual(user["role"], "Administrator")
+        self.assertEqual(user["role"], ADMIN_ROLE)
 
     def test_schedule_prevents_room_and_instructor_conflicts_but_allows_adjacent(self):
         self.add_schedule("FA-101", "Instructor One", "09:00", "10:00")
@@ -144,6 +263,67 @@ class DatabaseWorkflowTests(unittest.TestCase):
         self.assertEqual(room_status(moment), "Reserved")
         self.assertEqual(room_status(datetime(2026, 1, 1, 10, 30)), "Occupied")
         self.assertEqual(room_status(datetime(2026, 1, 1, 11, 0)), "Available")
+
+    def test_fast_mode_schedule_marks_room_occupied_during_selected_duration(self):
+        add_schedule(
+            "FA-101",
+            "Fast Mode",
+            "NEMSU Faculty",
+            "2026-01-01",
+            "09:00",
+            "09:30",
+            "faculty",
+            self.db_path,
+        )
+
+        room = next(
+            item
+            for item in get_room_statuses(
+                datetime(2026, 1, 1, 9, 15), self.db_path
+            )
+            if item["code"] == "FA-101"
+        )
+
+        self.assertEqual(room["status"], "Occupied")
+        self.assertEqual(room["current_class"]["course"], "Fast Mode")
+
+    def test_fast_mode_can_overlap_room_schedule_and_remains_visible_as_active(self):
+        self.add_schedule(
+            "FA-101", "Instructor One", "09:00", "10:00", "2026-01-01"
+        )
+        add_schedule(
+            "FA-101",
+            "Fast Mode",
+            "Fast Mode User",
+            "2026-01-01",
+            "09:15",
+            "09:45",
+            "faculty",
+            self.db_path,
+            allow_room_overlap=True,
+        )
+
+        room = next(
+            item
+            for item in get_room_statuses(
+                datetime(2026, 1, 1, 9, 20), self.db_path
+            )
+            if item["code"] == "FA-101"
+        )
+        self.assertEqual(room["current_class"]["course"], "Fast Mode")
+
+        with self.assertRaisesRegex(ValueError, "already has a class"):
+            add_schedule(
+                "FA-102",
+                "Fast Mode",
+                "Instructor One",
+                "2026-01-01",
+                "09:15",
+                "09:45",
+                "faculty",
+                self.db_path,
+                allow_room_overlap=True,
+            )
 
     def test_rooms_with_history_cannot_be_removed(self):
         add_room("FA-104", "Room 4", "FA", "Classroom", self.db_path)

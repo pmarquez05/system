@@ -5,7 +5,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from auth import authenticate
+from auth import authenticate, create_account
 from campus_map import STATUS_COLORS, campus_map_figure
 from database import (
     MAINTENANCE_STATUSES,
@@ -17,10 +17,19 @@ from database import (
     fetch_maintenance_requests,
     fetch_rooms,
     fetch_schedules,
+    fetch_users,
+    get_user,
     get_room_statuses,
     initialize_db,
+    ADMIN_ROLE,
+    INSTRUCTOR_ROLE,
+    MAINTENANCE_ROLE,
+    ROLE_MANAGERS,
+    STUDENT_ROLE,
+    USER_ROLES,
     report_maintenance,
     update_maintenance_request,
+    update_user_role,
 )
 
 
@@ -31,19 +40,23 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+FAST_MODE_ROLES = (INSTRUCTOR_ROLE, ADMIN_ROLE, MAINTENANCE_ROLE)
+
 
 def apply_styles() -> None:
     st.markdown(
         """
         <style>
         :root { --navy:#10263b; --blue:#14558a; --muted:#607487; --line:#e4ebf1; }
+        html { font-size:150%; }
         html, body, [class*="css"] { font-family:Inter,ui-sans-serif,system-ui,sans-serif; }
         .stApp { background:linear-gradient(180deg,#f6f9fc 0%,#f2f6fa 100%); color:var(--navy); }
         h1,h2,h3 { font-family:Inter,ui-sans-serif,system-ui,sans-serif; color:var(--navy); }
         [data-testid="stSidebar"] { background:#10263b; }
         [data-testid="stSidebar"] * { color:#f4f8fc; }
         [data-testid="stSidebar"] [data-testid="stRadio"] label { padding:5px 0; }
-        [data-testid="stMetric"] { background:#fff; border:1px solid var(--line); padding:15px 18px; border-radius:14px; box-shadow:0 3px 14px #18334c0a; }
+        [data-testid="stMetric"] { background:#fff; border:1px solid var(--line); padding:15px 18px; border-radius:14px; box-shadow:0 3px 14px #18334c0a; transition:transform .18s ease,box-shadow .18s ease; }
+        [data-testid="stMetric"]:hover { transform:translateY(-3px); box-shadow:0 8px 20px #18334c1a; }
         [data-testid="stMetricLabel"] { color:#607487; }
         .page-kicker { color:#2167a1; font-size:.78rem; font-weight:700; letter-spacing:.12em; text-transform:uppercase; }
         .status-pill { display:inline-block; padding:5px 11px; border-radius:999px; font-size:.82rem; font-weight:700; color:white; }
@@ -52,6 +65,14 @@ def apply_styles() -> None:
         .legend i { width:11px; height:11px; border-radius:50%; display:inline-block; }
         div[data-testid="stForm"] { background:#fff; border:1px solid var(--line); border-radius:14px; padding:16px; }
         [data-testid="stVerticalBlockBorderWrapper"] { border-color:var(--line)!important; border-radius:14px; background:#fff; }
+        .stApp button, .stApp [role="button"] { transition:transform .16s ease,box-shadow .16s ease,background-color .16s ease; }
+        .stApp button:hover, .stApp [role="button"]:hover { transform:translateY(-1px); box-shadow:0 5px 12px #18334c20; }
+        .stApp button:focus-visible, .stApp [role="button"]:focus-visible, .stApp input:focus-visible, .stApp textarea:focus-visible, .stApp [role="combobox"]:focus-visible { outline:3px solid #4b9de0; outline-offset:2px; }
+        [data-testid="stRadio"] label { border-radius:8px; transition:background-color .16s ease; }
+        [data-testid="stRadio"] label:hover { background-color:#14558a1a; }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { transition-duration:.01ms!important; }
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -83,26 +104,61 @@ def login_page() -> None:
                 unsafe_allow_html=True,
             )
             st.title("Classroom Monitor")
-            st.write("Sign in to view campus room availability, schedules, and maintenance.")
-            with st.form("login_form"):
-                username = st.text_input("Username", autocomplete="username")
-                password = st.text_input(
-                    "Password", type="password", autocomplete="current-password"
+            account_action = st.radio(
+                "Account",
+                ("Sign in", "Create account"),
+                horizontal=True,
+                label_visibility="collapsed",
+            )
+            if account_action == "Sign in":
+                st.write(
+                    "Sign in to view campus room availability, schedules, and maintenance."
                 )
-                submitted = st.form_submit_button(
-                    "Sign in", type="primary", width="stretch"
-                )
-            if submitted:
-                user = authenticate(username, password)
-                if user is None:
-                    st.error("Incorrect username or password.")
-                else:
-                    st.session_state["user"] = user
-                    st.rerun()
-            with st.expander("Demo sign-in accounts"):
-                st.caption("Administrator: Admin / 12345")
-                st.caption("Faculty: faculty / Faculty123!")
-                st.caption("Maintenance: maintenance / Maintenance123!")
+                with st.form("login_form"):
+                    username = st.text_input("Username", autocomplete="username")
+                    password = st.text_input(
+                        "Password", type="password", autocomplete="current-password"
+                    )
+                    submitted = st.form_submit_button(
+                        "Sign in", type="primary", width="stretch"
+                    )
+                if submitted:
+                    user = authenticate(username, password)
+                    if user is None:
+                        st.error("Incorrect username or password.")
+                    else:
+                        st.session_state["user"] = user
+                        st.rerun()
+            else:
+                st.write("Create a Student/Guest account to view the campus monitor.")
+                with st.form("create_account_form"):
+                    full_name = st.text_input("Full name", autocomplete="name")
+                    username = st.text_input("Username", autocomplete="username")
+                    password = st.text_input(
+                        "Password",
+                        type="password",
+                        autocomplete="new-password",
+                        help="Use at least 8 characters.",
+                    )
+                    confirm_password = st.text_input(
+                        "Confirm password",
+                        type="password",
+                        autocomplete="new-password",
+                    )
+                    submitted = st.form_submit_button(
+                        "Create account", type="primary", width="stretch"
+                    )
+                if submitted:
+                    if password != confirm_password:
+                        st.error("Passwords do not match.")
+                    else:
+                        try:
+                            user = create_account(username, full_name, password)
+                        except ValueError as exc:
+                            st.error(str(exc))
+                        else:
+                            st.session_state["user"] = user
+                            st.rerun()
 
 
 def status_legend() -> None:
@@ -241,7 +297,12 @@ def dashboard(user: dict) -> None:
         barmode="stack",
         labels={"building_name": "Building", "rooms": "Rooms"},
     )
-    chart.update_layout(legend_title_text="", margin={"t": 15, "b": 10})
+    chart.update_layout(
+        legend_title_text="",
+        margin={"t": 15, "b": 10},
+        font={"size": 18},
+        hoverlabel={"font": {"size": 18}},
+    )
     st.plotly_chart(chart, width="stretch")
 
 
@@ -252,9 +313,15 @@ def classroom_monitoring() -> None:
     )
     rooms = get_room_statuses()
     status_legend()
+    map_filter = st.selectbox(
+        "Map filter",
+        options=("New model", "Specialized"),
+        index=0,
+        key="campus_map_filter",
+    )
     try:
         selection = st.plotly_chart(
-            campus_map_figure(rooms),
+            campus_map_figure(rooms, map_filter),
             width="stretch",
             key="campus_map",
             on_select="rerun",
@@ -289,13 +356,129 @@ def classroom_monitoring() -> None:
     show_room_details(room_by_code[selected_code or dropdown_code])
 
 
+def fast_mode_page(user: dict) -> None:
+    page_header(
+        "Fast Mode",
+        "Choose a room and reserve it for immediate use without filling out a class schedule.",
+    )
+    if user["role"] not in FAST_MODE_ROLES:
+        st.error(
+            "Fast Mode is available to instructors, Admin/Registrar users, and "
+            "Maintenance Personnel."
+        )
+        return
+
+    rooms = [
+        room
+        for room in get_room_statuses()
+        if room["room_type"] != "Support"
+    ]
+    room_by_code = {room["code"]: room for room in rooms}
+    map_filter = st.selectbox(
+        "Map filter",
+        options=("New model", "Specialized"),
+        key="fast_mode_map_filter",
+    )
+    try:
+        selection = st.plotly_chart(
+            campus_map_figure(rooms, map_filter),
+            width="stretch",
+            key="fast_mode_map",
+            on_select="rerun",
+            selection_mode="points",
+            config={"scrollZoom": False, "displayModeBar": False},
+        )
+    except FileNotFoundError as exc:
+        st.error(str(exc))
+        return
+
+    selected_code = None
+    selection_data = selection.get("selection", {}) if selection else {}
+    points = selection_data.get("points", [])
+    if points:
+        selected = points[-1].get("customdata")
+        if isinstance(selected, (list, tuple)):
+            selected = selected[0] if selected else None
+        if selected in room_by_code:
+            selected_code = selected
+
+    if selected_code is None:
+        st.info("Click a room marker on the map to select it.")
+        return
+
+    room = room_by_code[selected_code]
+    status_pill(room["status"])
+
+    duration_options = ("30 minutes", "1 hour", "2 hours", "3 hours", "Custom time")
+    duration_choice = st.radio(
+        "How long will you use this room?",
+        duration_options,
+        horizontal=True,
+        key="fast_mode_duration",
+    )
+    if duration_choice == "Custom time":
+        duration_minutes = int(
+            st.number_input(
+                "Custom duration (minutes)",
+                min_value=1,
+                max_value=1440,
+                value=60,
+                step=1,
+            )
+        )
+    else:
+        duration_minutes = {
+            "30 minutes": 30,
+            "1 hour": 60,
+            "2 hours": 120,
+            "3 hours": 180,
+        }[duration_choice]
+
+    if room["status"] == "Under Maintenance":
+        st.info("Rooms under maintenance cannot be used in Fast Mode.")
+        return
+    if room["status"] in ("Occupied", "Reserved"):
+        st.warning(
+            "Starting Fast Mode will create an overlapping reservation for this room."
+        )
+
+    if st.button("Start room use", type="primary"):
+        starts_at = datetime.now().replace(second=0, microsecond=0)
+        ends_at = starts_at + timedelta(minutes=duration_minutes)
+        if ends_at.date() != starts_at.date():
+            st.error("Fast Mode sessions must end before midnight.")
+            return
+        try:
+            add_schedule(
+                selected_code,
+                "Fast Mode",
+                user["full_name"],
+                starts_at.date().isoformat(),
+                starts_at.strftime("%H:%M"),
+                ends_at.strftime("%H:%M"),
+                user["username"],
+                allow_room_overlap=True,
+            )
+            st.success(
+                f"{selected_code} is reserved until {ends_at.strftime('%I:%M %p')}."
+            )
+            st.rerun()
+        except ValueError as exc:
+            st.error(str(exc))
+
+
 def scheduling_page(user: dict) -> None:
     page_header(
         "Class scheduling", "View room bookings and avoid room or instructor conflicts."
     )
-    is_admin = user["role"] == "Administrator"
+    is_admin = user["role"] == ADMIN_ROLE
+    can_add_schedule = user["role"] in (
+        INSTRUCTOR_ROLE,
+        ADMIN_ROLE,
+        MAINTENANCE_ROLE,
+    )
     selected_date = st.date_input("Schedule date", value=date.today(), key="schedule_date")
-    if is_admin:
+    if can_add_schedule:
         st.subheader("Add a class")
         rooms = [room for room in fetch_rooms() if room["room_type"] != "Support"]
         with st.form("schedule_form"):
@@ -334,7 +517,10 @@ def scheduling_page(user: dict) -> None:
             except ValueError as exc:
                 st.error(str(exc))
     else:
-        st.info("Only administrators can add or remove class schedules.")
+        st.info(
+            "Instructors, Admin/Registrar users, and Maintenance Personnel can add "
+            "class schedules."
+        )
 
     schedules = fetch_schedules(selected_date.isoformat())
     st.subheader(f"Classes on {selected_date.strftime('%A, %B %d, %Y')}")
@@ -382,8 +568,8 @@ def maintenance_page(user: dict) -> None:
     page_header(
         "Maintenance", "Report classroom issues and track repair work through resolution."
     )
-    can_report = user["role"] in ("Faculty", "Administrator")
-    can_update = user["role"] in ("Maintenance Personnel", "Administrator")
+    can_report = user["role"] in (INSTRUCTOR_ROLE, ADMIN_ROLE)
+    can_update = user["role"] in (MAINTENANCE_ROLE, ADMIN_ROLE)
     if can_report:
         with st.expander("Report a classroom problem", expanded=True):
             rooms = fetch_rooms()
@@ -416,7 +602,7 @@ def maintenance_page(user: dict) -> None:
                 except ValueError as exc:
                     st.error(str(exc))
     elif not can_update:
-        st.info("Faculty can submit classroom problems from this page.")
+        st.info("Instructors can submit classroom problems from this page.")
 
     requests = fetch_maintenance_requests()
     if not requests:
@@ -522,7 +708,12 @@ def analytics_page() -> None:
             color="status",
             color_discrete_map=STATUS_COLORS,
         )
-        chart.update_layout(legend_title_text="", margin={"t": 10, "b": 10})
+        chart.update_layout(
+            legend_title_text="",
+            margin={"t": 10, "b": 10},
+            font={"size": 18},
+            hoverlabel={"font": {"size": 18}},
+        )
         st.plotly_chart(chart, width="stretch")
     with right:
         st.subheader("Scheduled teaching hours")
@@ -547,7 +738,12 @@ def analytics_page() -> None:
                 color="hours",
                 color_continuous_scale=["#bdd8ed", "#14558a"],
             )
-            chart.update_layout(coloraxis_showscale=False, margin={"t": 10, "b": 10})
+            chart.update_layout(
+                coloraxis_showscale=False,
+                margin={"t": 10, "b": 10},
+                font={"size": 18},
+                hoverlabel={"font": {"size": 18}},
+            )
             st.plotly_chart(chart, width="stretch")
         else:
             st.info("Schedule classes to see teaching-hour trends.")
@@ -575,7 +771,12 @@ def analytics_page() -> None:
             },
             labels={"month": "Month", "reports": "Reports"},
         )
-        chart.update_layout(legend_title_text="", margin={"t": 10, "b": 10})
+        chart.update_layout(
+            legend_title_text="",
+            margin={"t": 10, "b": 10},
+            font={"size": 18},
+            hoverlabel={"font": {"size": 18}},
+        )
         st.plotly_chart(chart, width="stretch")
     else:
         st.info("No maintenance reports yet.")
@@ -647,6 +848,55 @@ def administration_page() -> None:
                 st.error(str(exc))
 
 
+def role_management_page(user: dict) -> None:
+    page_header(
+        "User roles", "Assign campus access roles to registered accounts."
+    )
+    if user["role"] not in ROLE_MANAGERS:
+        st.error("Only administrators and maintenance personnel can update roles.")
+        return
+
+    users = fetch_users()
+    if not users:
+        st.info("There are no user accounts to manage.")
+        return
+
+    user_by_username = {account["username"]: account for account in users}
+    username = st.selectbox(
+        "Account",
+        list(user_by_username),
+        format_func=lambda key: (
+            f"{user_by_username[key]['full_name']} · {key}"
+        ),
+    )
+    account = user_by_username[username]
+    current_role = account["role"]
+    role = st.selectbox(
+        "Role",
+        USER_ROLES,
+        index=USER_ROLES.index(current_role),
+        format_func=lambda value: (
+            f"{value} (default)" if value == STUDENT_ROLE else value
+        ),
+    )
+    if st.button("Update role", type="primary", disabled=role == current_role):
+        try:
+            update_user_role(username, role, user["username"])
+            st.success(f"Updated {account['full_name']}'s role to {role}.")
+            st.rerun()
+        except (PermissionError, ValueError) as exc:
+            st.error(str(exc))
+
+    st.subheader("Registered accounts")
+    st.dataframe(
+        pd.DataFrame(users).rename(
+            columns={"username": "Username", "full_name": "Name", "role": "Role"}
+        ),
+        hide_index=True,
+        width="stretch",
+    )
+
+
 def main() -> None:
     initialize_db()
     apply_styles()
@@ -654,6 +904,16 @@ def main() -> None:
     if user is None:
         login_page()
         return
+    current_user = get_user(user["username"])
+    if current_user is None:
+        st.session_state.pop("user", None)
+        st.rerun()
+    user = {
+        "username": current_user["username"],
+        "full_name": current_user["full_name"],
+        "role": current_user["role"],
+    }
+    st.session_state["user"] = user
 
     with st.sidebar:
         st.markdown("## NEMSU")
@@ -661,9 +921,14 @@ def main() -> None:
         st.markdown(f"**{user['full_name']}**")
         st.caption(user["role"])
         st.divider()
-        pages = ["Dashboard", "Campus Map", "Scheduling", "Maintenance", "Analytics"]
-        if user["role"] == "Administrator":
+        pages = ["Dashboard"]
+        if user["role"] in FAST_MODE_ROLES:
+            pages.append("Fast Mode")
+        pages.extend(["Campus Map", "Scheduling", "Maintenance", "Analytics"])
+        if user["role"] == ADMIN_ROLE:
             pages.append("Room Administration")
+        if user["role"] in ROLE_MANAGERS:
+            pages.append("User Roles")
         page = st.radio("Navigate", pages, label_visibility="collapsed")
         st.divider()
         if st.button("Sign out", width="stretch"):
@@ -682,6 +947,10 @@ def main() -> None:
         analytics_page()
     elif page == "Room Administration":
         administration_page()
+    elif page == "User Roles":
+        role_management_page(user)
+    elif page == "Fast Mode":
+        fast_mode_page(user)
 
 
 if __name__ == "__main__":

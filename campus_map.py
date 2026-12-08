@@ -42,8 +42,14 @@ MAP_LABELS = {
 }
 
 
-def campus_map_figure(rooms: list[dict]) -> go.Figure:
-    image_path = Path(__file__).with_name("campus plan.jpeg")
+def campus_map_figure(
+    rooms: list[dict], map_filter: str = "New model"
+) -> go.Figure:
+    map_files = {
+        "New model": "campus plan.jpeg",
+        "Specialized": "specialized.jpg",
+    }
+    image_path = Path(__file__).with_name(map_files.get(map_filter, "campus plan.jpeg"))
     if not image_path.is_file():
         raise FileNotFoundError(
             f"Campus map image is missing: {image_path}. Keep it beside app.py."
@@ -60,7 +66,7 @@ def campus_map_figure(rooms: list[dict]) -> go.Figure:
             mode="markers+text",
             text=[MAP_LABELS.get(room["code"], room["name"]) for room in rooms],
             textposition="middle center",
-            textfont={"size": 8, "color": "#10263b"},
+            textfont={"size": 12, "color": "#10263b"},
             customdata=hover_data,
             hovertemplate=(
                 "<b>%{customdata[1]}</b><br>%{customdata[2]}<br>"
@@ -68,12 +74,12 @@ def campus_map_figure(rooms: list[dict]) -> go.Figure:
                 "Click the marker to view this room<extra></extra>"
             ),
             marker={
-                "size": 27,
+                "size": 40,
                 "color": [STATUS_COLORS.get(room["status"], "#16a34a") for room in rooms],
                 "opacity": 0.92,
                 "line": {"color": "white", "width": 2},
             },
-            selected={"marker": {"size": 33}},
+            selected={"marker": {"size": 50}},
             unselected={"marker": {"opacity": 0.85}},
         )
     )
@@ -83,6 +89,7 @@ def campus_map_figure(rooms: list[dict]) -> go.Figure:
         clickmode="event+select",
         dragmode="pan",
         showlegend=False,
+        hoverlabel={"font": {"size": 18}},
         images=[
             {
                 "source": f"data:image/jpeg;base64,{image_data}",

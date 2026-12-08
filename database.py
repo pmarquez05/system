@@ -13,6 +13,12 @@ DB_PATH = os.environ.get(
     "NEMSU_DB_PATH", str(Path(__file__).with_name("classroom_monitor.db"))
 )
 MAINTENANCE_STATUSES = ("Open", "In Progress", "Resolved")
+STUDENT_ROLE = "Student/Guest"
+INSTRUCTOR_ROLE = "Instructor"
+ADMIN_ROLE = "Admin/Registrar"
+MAINTENANCE_ROLE = "Maintenance Personnel"
+USER_ROLES = (STUDENT_ROLE, INSTRUCTOR_ROLE, ADMIN_ROLE, MAINTENANCE_ROLE)
+ROLE_MANAGERS = (ADMIN_ROLE, MAINTENANCE_ROLE)
 
 # Coordinates are pixels in campus plan.jpeg, with the origin at its upper-left.
 BUILDINGS = [
@@ -140,14 +146,14 @@ BUILDINGS = [
     },
 ]
 
-ADMIN_ACCOUNT = ("Admin", "NEMSU Administrator", "Administrator", "12345")
+ADMIN_ACCOUNT = ("Admin", "NEMSU Administrator", ADMIN_ROLE, "12345")
 DEFAULT_USERS = (
     ADMIN_ACCOUNT,
-    ("faculty", "NEMSU Faculty", "Faculty", "Faculty123!"),
+    ("faculty", "NEMSU Faculty", INSTRUCTOR_ROLE, "Faculty123!"),
     (
         "maintenance",
         "NEMSU Maintenance",
-        "Maintenance Personnel",
+        MAINTENANCE_ROLE,
         "Maintenance123!",
     ),
 )
@@ -176,7 +182,8 @@ def initialize_db(db_path: str = DB_PATH) -> None:
                 username TEXT PRIMARY KEY,
                 full_name TEXT NOT NULL,
                 role TEXT NOT NULL CHECK (role IN (
-                    'Administrator', 'Faculty', 'Maintenance Personnel'
+                    'Student/Guest', 'Instructor', 'Admin/Registrar',
+                    'Maintenance Personnel'
                 )),
                 password_hash TEXT NOT NULL
             );
@@ -227,6 +234,43 @@ def initialize_db(db_path: str = DB_PATH) -> None:
                 ON maintenance_requests(room_code, status);
             """
         )
+        user_schema = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'"
+        ).fetchone()["sql"]
+        if any(role not in user_schema for role in USER_ROLES):
+            connection.execute("PRAGMA foreign_keys = OFF")
+            connection.execute(
+                """
+                CREATE TABLE users_new (
+                    username TEXT PRIMARY KEY,
+                    full_name TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK (role IN (
+                        'Student/Guest', 'Instructor', 'Admin/Registrar',
+                        'Maintenance Personnel'
+                    )),
+                    password_hash TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO users_new (username, full_name, role, password_hash)
+                SELECT username, full_name,
+                    CASE role
+                        WHEN 'Administrator' THEN ?
+                        WHEN 'Faculty' THEN ?
+                        ELSE role
+                    END,
+                    password_hash
+                FROM users
+                """,
+                (ADMIN_ROLE, INSTRUCTOR_ROLE),
+            )
+            connection.execute("DROP TABLE users")
+            connection.execute("ALTER TABLE users_new RENAME TO users")
+            connection.commit()
+            connection.execute("PRAGMA foreign_keys = ON")
+
         for building in BUILDINGS:
             min_x, min_y, max_x, max_y = building["bounds"]
             connection.execute(
@@ -297,6 +341,69 @@ def get_user(username: str, db_path: str = DB_PATH) -> dict | None:
     return dict(row) if row else None
 
 
+def fetch_users(db_path: str = DB_PATH) -> list[dict]:
+    with _connection(db_path) as connection:
+        rows = connection.execute(
+            "SELECT username, full_name, role FROM users ORDER BY full_name, username"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def create_user(
+    username: str,
+    full_name: str,
+    password: str,
+    db_path: str = DB_PATH,
+) -> dict:
+    username = username.strip()
+    full_name = full_name.strip()
+    if not username or not full_name:
+        raise ValueError("Name and username are required.")
+    if len(password) < 8:
+        raise ValueError("Password must be at least 8 characters.")
+
+    try:
+        with _connection(db_path) as connection:
+            connection.execute(
+                """
+                INSERT INTO users (username, full_name, role, password_hash)
+                VALUES (?, ?, ?, ?)
+                """,
+                (username, full_name, STUDENT_ROLE, hash_password(password)),
+            )
+    except sqlite3.IntegrityError as exc:
+        raise ValueError("That username is already taken.") from exc
+
+    return {
+        "username": username,
+        "full_name": full_name,
+        "role": STUDENT_ROLE,
+    }
+
+
+def update_user_role(
+    username: str,
+    role: str,
+    actor_username: str,
+    db_path: str = DB_PATH,
+) -> None:
+    if role not in USER_ROLES:
+        raise ValueError("Select a valid role.")
+    with _connection(db_path) as connection:
+        actor = connection.execute(
+            "SELECT role FROM users WHERE username = ?", (actor_username,)
+        ).fetchone()
+        if actor is None or actor["role"] not in ROLE_MANAGERS:
+            raise PermissionError(
+                "Only administrators and maintenance personnel can update roles."
+            )
+        result = connection.execute(
+            "UPDATE users SET role = ? WHERE username = ?", (role, username)
+        )
+        if result.rowcount == 0:
+            raise ValueError("That user does not exist.")
+
+
 def fetch_buildings(db_path: str = DB_PATH) -> list[dict]:
     with _connection(db_path) as connection:
         rows = connection.execute(
@@ -356,6 +463,13 @@ def get_room_statuses(moment: datetime | None = None, db_path: str = DB_PATH) ->
         current_class = next(
             (
                 item for item in room_schedules
+                if item["course"] == "Fast Mode"
+                and item["start_time"] <= current_time < item["end_time"]
+            ),
+            None,
+        ) or next(
+            (
+                item for item in room_schedules
                 if item["start_time"] <= current_time < item["end_time"]
             ),
             None,
@@ -413,6 +527,7 @@ def add_schedule(
     end_time: str,
     created_by: str,
     db_path: str = DB_PATH,
+    allow_room_overlap: bool = False,
 ) -> int:
     try:
         parsed_date = datetime.strptime(schedule_date, "%Y-%m-%d").date()
@@ -443,12 +558,17 @@ def add_schedule(
         ).fetchone()
         if maintenance:
             raise ValueError("This room is under maintenance and cannot be scheduled.")
+        room_conflict_condition = (
+            "(s.room_code != ? AND LOWER(s.instructor) = LOWER(?))"
+            if allow_room_overlap
+            else "(s.room_code = ? OR LOWER(s.instructor) = LOWER(?))"
+        )
         conflict = connection.execute(
-            """
+            f"""
             SELECT s.room_code, s.instructor, s.start_time, s.end_time
             FROM schedules s
             WHERE s.schedule_date = ?
-              AND (s.room_code = ? OR LOWER(s.instructor) = LOWER(?))
+              AND {room_conflict_condition}
               AND s.start_time < ? AND s.end_time > ?
             LIMIT 1
             """,

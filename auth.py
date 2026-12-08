@@ -1,5 +1,16 @@
-from database import get_user
+from database import create_user, get_user
 from passwords import verify_password
+
+
+def create_account(
+    username: str,
+    full_name: str,
+    password: str,
+    db_path: str | None = None,
+) -> dict:
+    if db_path is None:
+        return create_user(username, full_name, password)
+    return create_user(username, full_name, password, db_path)
 
 
 def authenticate(
