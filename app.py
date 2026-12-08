@@ -34,7 +34,7 @@ from database import (
 
 
 st.set_page_config(
-    page_title="NEMSU Classroom Monitor",
+    page_title="NEMSU Classroom Monitoring System",
     page_icon="🏫",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -103,7 +103,7 @@ def login_page() -> None:
                 '<div class="page-kicker">NORTH EASTERN MINDANAO STATE UNIVERSITY</div>',
                 unsafe_allow_html=True,
             )
-            st.title("Classroom Monitor")
+            st.title("Classroom Monitoring System")
             account_action = st.radio(
                 "Account",
                 ("Sign in", "Create account"),
