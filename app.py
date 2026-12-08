@@ -368,11 +368,7 @@ def fast_mode_page(user: dict) -> None:
         )
         return
 
-    rooms = [
-        room
-        for room in get_room_statuses()
-        if room["room_type"] != "Support"
-    ]
+    rooms = get_room_statuses()
     room_by_code = {room["code"]: room for room in rooms}
     map_filter = st.selectbox(
         "Map filter",
@@ -480,7 +476,7 @@ def scheduling_page(user: dict) -> None:
     selected_date = st.date_input("Schedule date", value=date.today(), key="schedule_date")
     if can_add_schedule:
         st.subheader("Add a class")
-        rooms = [room for room in fetch_rooms() if room["room_type"] != "Support"]
+        rooms = fetch_rooms()
         with st.form("schedule_form"):
             room_code = st.selectbox(
                 "Classroom",

@@ -287,6 +287,28 @@ class DatabaseWorkflowTests(unittest.TestCase):
         self.assertEqual(room["status"], "Occupied")
         self.assertEqual(room["current_class"]["course"], "Fast Mode")
 
+    def test_sheds_can_be_scheduled_and_become_occupied(self):
+        add_schedule(
+            "SHED-1",
+            "Study Session",
+            "NEMSU Faculty",
+            "2026-01-01",
+            "09:00",
+            "10:00",
+            "faculty",
+            self.db_path,
+        )
+
+        shed = next(
+            item
+            for item in get_room_statuses(
+                datetime(2026, 1, 1, 9, 15), self.db_path
+            )
+            if item["code"] == "SHED-1"
+        )
+        self.assertEqual(shed["status"], "Occupied")
+        self.assertEqual(shed["current_class"]["course"], "Study Session")
+
     def test_fast_mode_can_overlap_room_schedule_and_remains_visible_as_active(self):
         self.add_schedule(
             "FA-101", "Instructor One", "09:00", "10:00", "2026-01-01"

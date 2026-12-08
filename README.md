@@ -66,7 +66,7 @@ new accounts always start as Student/Guest.
   can click a room and reserve it for 30 minutes, 1, 2, or 3 hours,
   or a custom duration in minutes. Fast Mode can overlap an existing room
   schedule, but rooms under maintenance and instructor conflicts remain blocked.
-  Sessions must end before midnight.
+  Sheds are available in Fast Mode, and sessions must end before midnight.
 - **Maintenance:** instructors can submit a room problem; maintenance personnel
   can assign and update repair progress. Admin/Registrar users can do both.
 - **Analytics:** room-status, scheduled-hours, and maintenance charts.

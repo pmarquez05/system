@@ -547,8 +547,6 @@ def add_schedule(
         ).fetchone()
         if room is None:
             raise ValueError("Select an existing room.")
-        if room["room_type"] == "Support":
-            raise ValueError("Support sheds cannot be scheduled as classrooms.")
         maintenance = connection.execute(
             """
             SELECT 1 FROM maintenance_requests
