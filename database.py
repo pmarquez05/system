@@ -528,6 +528,7 @@ def add_schedule(
     created_by: str,
     db_path: str = DB_PATH,
     allow_room_overlap: bool = False,
+    allow_instructor_overlap: bool = False,
 ) -> int:
     try:
         parsed_date = datetime.strptime(schedule_date, "%Y-%m-%d").date()
@@ -543,7 +544,7 @@ def add_schedule(
     with _connection(db_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
         room = connection.execute(
-            "SELECT room_type FROM rooms WHERE code = ?", (room_code,)
+            "SELECT 1 FROM rooms WHERE code = ?", (room_code,)
         ).fetchone()
         if room is None:
             raise ValueError("Select an existing room.")
@@ -555,41 +556,50 @@ def add_schedule(
             (room_code,),
         ).fetchone()
         if maintenance:
-            raise ValueError("This room is under maintenance and cannot be scheduled.")
-        room_conflict_condition = (
-            "(s.room_code != ? AND LOWER(s.instructor) = LOWER(?))"
-            if allow_room_overlap
-            else "(s.room_code = ? OR LOWER(s.instructor) = LOWER(?))"
-        )
-        conflict = connection.execute(
-            f"""
-            SELECT s.room_code, s.instructor, s.start_time, s.end_time
-            FROM schedules s
-            WHERE s.schedule_date = ?
-              AND {room_conflict_condition}
-              AND s.start_time < ? AND s.end_time > ?
-            LIMIT 1
-            """,
-            (
-                parsed_date.isoformat(), room_code, instructor.strip(),
-                end.strftime("%H:%M"), start.strftime("%H:%M"),
-            ),
-        ).fetchone()
-        if conflict:
-            if conflict["room_code"] == room_code:
-                raise ValueError(
-                    f"{room_code} already has a class from "
-                    f"{conflict['start_time']} to {conflict['end_time']}."
-                )
             raise ValueError(
-                f"{conflict['instructor']} already has a class in "
-                f"{conflict['room_code']} from {conflict['start_time']} "
-                f"to {conflict['end_time']}."
+                f"{room_code} is under maintenance and cannot be scheduled."
             )
+
+        conflict_conditions = []
+        conflict_params = [parsed_date.isoformat()]
+        if not allow_room_overlap:
+            conflict_conditions.append("s.room_code = ?")
+            conflict_params.append(room_code)
+        if not allow_instructor_overlap:
+            conflict_conditions.append("LOWER(s.instructor) = LOWER(?)")
+            conflict_params.append(instructor.strip())
+        if conflict_conditions:
+            conflict_params.extend(
+                [end.strftime("%H:%M"), start.strftime("%H:%M")]
+            )
+            conflict = connection.execute(
+                f"""
+                SELECT s.room_code, s.instructor, s.start_time, s.end_time
+                FROM schedules s
+                WHERE s.schedule_date = ?
+                  AND ({" OR ".join(conflict_conditions)})
+                  AND s.start_time < ? AND s.end_time > ?
+                LIMIT 1
+                """,
+                conflict_params,
+            ).fetchone()
+            if conflict:
+                if conflict["room_code"] == room_code:
+                    raise ValueError(
+                        f"{room_code} already has a class from "
+                        f"{conflict['start_time']} to {conflict['end_time']}."
+                    )
+                raise ValueError(
+                    f"{conflict['instructor']} already has a class in "
+                    f"{conflict['room_code']} from {conflict['start_time']} "
+                    f"to {conflict['end_time']}."
+                )
+
         cursor = connection.execute(
             """
             INSERT INTO schedules
-                (room_code, course, instructor, schedule_date, start_time, end_time, created_by)
+                (room_code, course, instructor, schedule_date, start_time, end_time,
+                 created_by)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (

@@ -221,6 +221,38 @@ class DatabaseWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already has a class"):
             self.add_schedule("FA-102", "Instructor One", "09:30", "10:30")
 
+    def test_admin_fast_mode_can_run_simultaneous_sessions_in_multiple_rooms(self):
+        add_schedule(
+            "FA-101",
+            "COMP101",
+            "Instructor One",
+            "2026-01-01",
+            "09:00",
+            "10:00",
+            "Admin",
+            self.db_path,
+            allow_room_overlap=True,
+            allow_instructor_overlap=True,
+        )
+        add_schedule(
+            "FA-102",
+            "Fast Mode",
+            "Admin",
+            "2026-01-01",
+            "09:00",
+            "10:00",
+            "Admin",
+            self.db_path,
+            allow_room_overlap=True,
+            allow_instructor_overlap=True,
+        )
+
+        schedules = fetch_schedules("2026-01-01", db_path=self.db_path)
+        self.assertEqual(
+            {schedule["room_code"] for schedule in schedules},
+            {"FA-101", "FA-102"},
+        )
+
     def test_maintenance_overrides_schedule_and_resolution_restores_occupancy(self):
         today = datetime.now().date().isoformat()
         self.add_schedule("FA-101", "Instructor One", "09:00", "10:00", today)

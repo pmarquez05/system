@@ -454,6 +454,7 @@ def fast_mode_page(user: dict) -> None:
                 ends_at.strftime("%H:%M"),
                 user["username"],
                 allow_room_overlap=True,
+                allow_instructor_overlap=user["role"] == ADMIN_ROLE,
             )
             st.success(
                 f"{selected_code} is reserved until {ends_at.strftime('%I:%M %p')}."

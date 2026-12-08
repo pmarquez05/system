@@ -60,12 +60,12 @@ new accounts always start as Student/Guest.
   available, red occupied, yellow reserved, and gray under maintenance.
 - **Scheduling:** instructors, Admin/Registrar users, and Maintenance Personnel
   can create schedules; Admin/Registrar users can remove them. Overlapping
-  bookings are rejected for both rooms and instructors. A schedule is specific
-  to its selected date.
+  bookings are rejected for rooms and instructors.
 - **Fast Mode:** instructors, Admin/Registrar users, and Maintenance Personnel
   can click a room and reserve it for 30 minutes, 1, 2, or 3 hours,
   or a custom duration in minutes. Fast Mode can overlap an existing room
-  schedule, but rooms under maintenance and instructor conflicts remain blocked.
+  schedule; rooms under maintenance remain blocked. Admin/Registrar can run
+  simultaneous Fast Mode sessions in multiple rooms.
   Sheds are available in Fast Mode, and sessions must end before midnight.
 - **Maintenance:** instructors can submit a room problem; maintenance personnel
   can assign and update repair progress. Admin/Registrar users can do both.
